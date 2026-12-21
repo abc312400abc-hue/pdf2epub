@@ -1,0 +1,81 @@
+name: Import source and build Android APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  import-test-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Extract uploaded source ZIP
+        run: |
+          set -euo pipefail
+          ARCHIVE="pdf2epub_android_v0.1.2_source.zip"
+          test -f "$ARCHIVE"
+          mkdir -p /tmp/pdf2epub-source
+          unzip -q "$ARCHIVE" -d /tmp/pdf2epub-source
+          SOURCE_ROOT="$(find /tmp/pdf2epub-source -mindepth 1 -maxdepth 1 -type d -print -quit)"
+          test -n "$SOURCE_ROOT"
+          cp -a "$SOURCE_ROOT"/. .
+          rm "$ARCHIVE"
+          test -d backend
+          test -d android
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install fastapi uvicorn python-multipart requests pypdf PyMuPDF python-docx pytest httpx
+
+      - name: Run backend tests
+        working-directory: backend
+        run: pytest -q
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK packages
+        run: sdkmanager 'platform-tools' 'platforms;android-35' 'build-tools;35.0.0'
+
+      - name: Build APK
+        working-directory: android
+        run: gradle --no-daemon --stacktrace assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: pdf2epub-debug-apk-v0.1.2
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Save extracted source
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Import PDF to EPUB Android source v0.1.2"
+            git push || echo "Source push failed; APK artifact is still available."
+          fi
